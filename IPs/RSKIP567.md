@@ -16,7 +16,7 @@ This RSKIP proposes a new fork-detection method, **Fork-Aware Consensus (FACON)*
 
 # 1. Motivation
 
-The Rootstock network currently relies on **Armadillo**, an early-warning security system designed to detect hidden forks or severe network partitions. However, Armadillo possesses several structural vulnerabilities that compromise its long-term decentralization and reliability:
+The Rootstock network currently relies on **Armadillo** (first introduced in [RSKIP110](https://github.com/rsksmart/RSKIPs/blob/master/IPs/RSKIP110.md)), an early-warning security system designed to detect hidden forks or severe network partitions. However, Armadillo possesses several structural vulnerabilities that compromise its long-term decentralization and reliability:
 
 - **Centralization of Monitoring:** It requires specialized monitoring software to continuously parse the Bitcoin blockchain. Currently, RootstockLabs is the sole entity known to operate this system.
 - **Lack of Incentives:** There are no protocol-level incentives for third parties to run an Armadillo monitoring node, stalling the roadmap toward an automated, decentralized version (Armadillo 2.0).
@@ -106,7 +106,7 @@ Now we define elements for the better understanding of the specifications. For a
 
 - `RSKA.parent()` = The immediate parent block of `RSKA` in the Rootstocks blockchain.
 - `BTCA` = `RSKA.btc()` = The Bitcoin block merge-mined with `RSKA`, which may or not be a block on the Bitcoin Blockchain, depending on the difficulty.
-- `RSKA.parentCommit() = BTCA.parent()` = Parent block of `BTCA` , necessarily on the Bitcoin chain when `RSKA` was mined. Also called the parent-commit block of `RSKA`.
+- `RSKA.parentCommit() = BTCA.parent()` = Parent block of `BTCA` , usually on the Bitcoin chain when `RSKA` was mined. Also called the parent-commit block of `RSKA`.
 - `BTCX.rskReference()` = Rootstock block merged-mined with `BTCX`, with header referenced in the RSK Tag. In the case where `BTCX` was not merge-mined with Rootstock, then this is `null` .
 - `RSKA.canonicalChain()` = Chain determined by using `RSKA` as the canonical tip.
 
@@ -273,6 +273,7 @@ This scenario has low statistical significance, because to happen once many diff
 
 This modification introduces a breaking change to the block validation and requires a coordinated **hard-fork** activation. All node operators, mining nodes, and client implementations must upgrade their core software prior to the designated activation block height.
 
+
 # 7. Appendix
 
 ## 7.1. Note on Block Data Cache Duration
@@ -308,3 +309,55 @@ This RSKIP may deprecate the fork data elements that were included by RSKIP-110.
 Moreover, this could free all the validation logic for these elements, simplifying the validation logic. 
 
 Removing these elements is NOT part of this RSKIP, as it means that we are deprecating Armadillo, and this proposal can coexist with it for as long as necessary.
+
+# 8. Test Cases
+ 
+## 8.1. Header and activation
+ 
+| Case | Expected result |
+| --- | --- |
+| After module activation that v0, v1 or v2 header are not accepted | Invalid (header version). |
+| Check v3 header in compressed and full encodings, with empty and non-empty `baseEvent`, with and without `txExecutionSublistsEdges` | Should decodes to the same header. `blockHeaderExtensionHash` follows (4.5.). Changing any byte of `forkBalanceProof` changes the block hash and `hashForMergedMining`. |
+ 
+## 8.2. Fork-Balance Proof validation
+ 
+| Case | Expected result |
+| --- | --- |
+| Check valid proof built from the real parent of the merge-mined BTC block | Valid. |
+| Check `forkBalanceProof` missing or empty, or not an RLP list of exactly 5 elements | Invalid. |
+| Check `parentBtcHeader`, `coinbaseHash`, `midstateProof`, or `coinbaseProof` with wrong sizes (different from 80, 32, 40 and greater than 960 Bytes, respectively) | Invalid. |
+| Hash of `parentBtcHeader` different than `prevBlockHash` of the merge-mining header | Invalid. |
+| `midstateProof` + `coinbaseLastBytes` do not hash to `coinbaseHash` | Invalid. |
+| `coinbaseLastBytes` does not cover the last 169 bytes of the coinbase (e.g. the RSK tag is absorbed into the midstate), or is longer than 232 B | Invalid. |
+| `coinbaseProof` does not link `coinbaseHash` to `parentBtcHeader.hashMerkleRoot` | Invalid. |
+| Verify if a parent-commit BTC containing only the coinbase transaction, with an empty `coinbaseProof` gets validated | Valid. |
+ 
+## 8.3. Evidence value
+ 
+| Case | Expected result |
+| --- | --- |
+| The last RSK tag in parent-commit BTC refers to a canonical block, or to an uncle referenced by a canonical block, in the cache | Type 0, `evidenceValue = +1`. |
+| The last RSK tag refers to a hash that is not in the cache | Type 1, `evidenceValue = −1`. The block is still valid. |
+| parent-commit BTC coinbase has no RSK tag | Type 2, `evidenceValue = 0`. |
+| parent-commit BTC coinbase has several RSK tags: the last one unknown, earlier ones known (and the reverse) | Only the last tag is classified. |
+| Cache incomplete (node start, or right after activation) | Type 3, `evidenceValue = 0`. |
+ 
+## 8.4. Safety level
+ 
+| Case | Expected result |
+| --- | --- |
+| Fewer than `EPOCH_LENGTH` blocks since activation, then more | `safetyLevel` = sum of the available evidence values, then the sum of the last `EPOCH_LENGTH` values.|
+| Classification when `safetyLevel` is above to `SAFE_THRESHOLD × EPOCH_LENGTH`, and when below | fork-safe, and fork-unsafe. |
+| Reorg to a competing branch and check if an block from the old branch has evidence value or is kept in cache | Values and cache entries for the old branch are discarded. |
+ 
+## 8.5. Block cache
+ 
+| Case | Expected result |
+| --- | --- |
+| Check if `RSK.timestamp` exactly at the cutoff `BTC_TAIL − MAX_TIMESTAMPS_DIFF − DELAY_PARAMETER`, and 1 second below it is evicted | At the cutoff is kept, 1 second below is evicted. |
+ 
+## 8.6. JSON-RPC
+ 
+| Case | Expected result |
+| --- | --- |
+| Call with `requireSafe` on a fork-safe block, on a fork-unsafe block, and when no fork-safe block exists | Returns the block, an error, and an error. `eth_blockNumber` returns the latest fork-safe block. |
