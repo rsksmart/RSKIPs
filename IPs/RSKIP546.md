@@ -12,7 +12,7 @@ created: 2026-01-27
 
 ## Abstract
 
-This is a proposal to support Ethereum's Type 1 and Type 2 formatted transactions in Rootstock. Apart from the new (EIP-2718 based) encodings for transactions and receipts, this proposal does not introduce any other changes to Rootstock's consensus rules. In particular, it does not implement the execution semantics of access lists (EIP-2930) or the dynamic fee market (EIP-1559). Transactions encoded in these new formats will be executed in the same way as legacy transactions. An access list, if provided, has no effect on execution under this RSKIP, but results in additional gas fees as specified below. For Type 2 transactions, `maxPriorityFeePerGas` is used as the transaction’s effective gas price.
+This is a proposal to support Ethereum's Type 1 and Type 2 formatted transactions in Rootstock. Apart from the new (EIP-2718 based) encodings for transactions and receipts, this proposal does not introduce any other changes to Rootstock's consensus rules. In particular, it does not implement the execution semantics of access lists (EIP-2930) or the dynamic fee market (EIP-1559). Transactions encoded in these new formats will be executed in the same way as legacy transactions. An access list, if provided, has no effect on execution under this RSKIP, but results in additional gas fees as specified below. For Type 2 transactions, the effective gas price follows EIP-1559's formula, with the block's minimum gas price in place of the base fee, as specified below.
 
 ## Motivation
 
@@ -46,20 +46,26 @@ The EIP-2718 TransactionPayload for this transaction type is `rlp([chain_id, non
 
 The `signature_y_parity`, `signature_r`, `signature_s` elements of this transaction represent a secp256k1 signature over `keccak256(0x02 || rlp([chain_id, nonce, max_priority_fee_per_gas, max_fee_per_gas, gas_limit, destination, amount, data, access_list]))`.
 
-In Ethereum, under EIP-1559 rules, a transaction’s effective gasprice is computed based on a BaseFee (which is burnt). Block producers only get the “priority fee” component. The priority fee for a transaction is computed as below (which is copied from EIP-1559).
+This proposal does not introduce EIP-1559's dynamic fee market. However, a Type 2 transaction's effective gas price is computed with EIP-1559's formula, from a base fee and a priority fee, as below. Rootstock blocks have no base fee. Instead, `block.base_fee_per_gas` is the `minimumGasPrice` of the block that includes the transaction. This is consistent with [RSKIP-412](https://github.com/rsksmart/RSKIPs/blob/master/IPs/RSKIP412.md), under which the `BASEFEE` opcode returns the block's minimum gas price.
 
 ```
+# Rootstock: the block's minimum gas price stands in for the base fee (as in RSKIP-412)
+block.base_fee_per_gas = block.minimumGasPrice
+
 # From https://eips.ethereum.org/EIPS/eip-1559
 # priority fee is capped because the base fee is filled first
-
 priority_fee_per_gas = min(transaction.max_priority_fee_per_gas, transaction.max_fee_per_gas - block.base_fee_per_gas)
+effective_gas_price = priority_fee_per_gas + block.base_fee_per_gas
 
-#Note: in Rootstock, there is no base_fee_per_gas
+# Equivalently:
+# effective_gas_price = min(transaction.max_fee_per_gas, transaction.max_priority_fee_per_gas + block.minimumGasPrice)
 ```
 
-Unlike Ethereum, Rootstock does not have the dynamic fee market of EIP-1559. The “Base Fee” is effectively zero. As in EIP-1559, nodes MUST reject a Type 2 transaction with `maxPriorityFeePerGas > maxFeePerGas`. With a zero base fee, EIP-1559's `effective_gas_price` is then exactly `maxPriorityFeePerGas`, and this is the gas price the transaction pays; `maxFeePerGas` only serves as the cap required by that rule. This is what the `GASPRICE` opcode (`0x3a`) returns in the context of this transaction, and, as for legacy transactions, it MUST be at least the block's minimum gas price.
+As in EIP-1559, nodes MUST reject a Type 2 transaction with `maxPriorityFeePerGas > maxFeePerGas`. Also as in EIP-1559, a block MUST NOT include a Type 2 transaction with `maxFeePerGas` below the block's `minimumGasPrice`. This is the Type 2 form of the legacy rule that `gasPrice` must be at least the block's minimum gas price, and it ensures that `effective_gas_price` is never below `minimumGasPrice`.
 
-The sender's balance is checked against the normalized transaction, as for a legacy transaction: it must cover `value + gasLimit * effective gas price`. EIP-1559's additional requirement that the balance cover `gasLimit * maxFeePerGas` does not apply.
+The `effective_gas_price` depends on the block that includes the transaction, so the same transaction can pay a different price in different blocks. It is the gas price the transaction pays, and it is what the `GASPRICE` opcode (`0x3a`) returns in the context of this transaction. Unlike EIP-1559, no part of it is burnt: the whole fee, `effective_gas_price * gasUsed`, is paid and distributed as for a legacy transaction.
+
+As in EIP-1559, the sender's balance MUST cover `value + gasLimit * maxFeePerGas`. The fee actually deducted is `gasUsed * effective_gas_price`, as for the normalized legacy transaction.
 
 The EIP-2718 `ReceiptPayload` for this transaction is `rlp([status, cumulative_transaction_gas_used, logs_bloom, logs])`. Thus, the full receipt will be `02 || ReceiptPayload`.
 
@@ -78,13 +84,15 @@ A Type 1 or Type 2 transaction is valid only if all of the following hold. Nodes
 * **Canonical encoding.** The payload is canonically RLP-encoded: re-encoding the decoded list yields the same bytes.
 * **Integers.** `chainId`, `nonce`, `gasPrice`, `maxPriorityFeePerGas`, `maxFeePerGas`, `gasLimit` and `value` are at most 32 bytes long and have no leading zero bytes; zero is encoded as the empty string.
 * **Fee caps (Type 2).** `maxPriorityFeePerGas <= maxFeePerGas`.
+* **Fee floor (Type 2).** `maxFeePerGas` is at least the `minimumGasPrice` of the block that includes the transaction. Like the legacy minimum-gas-price rule, this depends on the block.
+* **Balance (Type 2).** The sender's balance covers `value + gasLimit * maxFeePerGas`.
 * **Destination.** `to` is either empty (contract creation) or exactly 20 bytes.
 * **Chain ID.** `chainId` is nonzero and equal to the chain ID of the network, as required by RSKIP-543. It is compared as a full integer and MUST NOT be truncated.
 * **Signature.** The y-parity is `0` or `1` (with `0` encoded as the empty string). `r` and `s` are at most 32 bytes long with no leading zero bytes, `r` and `s` are in the range `[1, secp256k1n - 1]`, and `s < secp256k1n / 2` (integer division), the same low-`s` rule Rootstock applies to legacy transactions.
 
 ### Transaction Normalization and Additional Gas
 
-Recall the legacy transaction format: `rlp([nonce, gasPrice, gasLimit, to, value, data, v, r, s])`, where `v` carries the signature's y-parity and, as in EIP-155, optionally the chain ID. The new fields in Type 1 and Type 2 transactions are required to validate the signature. After signature validation the new transaction types can be *normalized* to the legacy format by ignoring the `accessList` field and, for Type 2, setting `gasPrice = maxPriorityFeePerGas` (the effective gas price defined above). After which they can be executed in the same way as legacy transactions.
+Recall the legacy transaction format: `rlp([nonce, gasPrice, gasLimit, to, value, data, v, r, s])`, where `v` carries the signature's y-parity and, as in EIP-155, optionally the chain ID. The new fields in Type 1 and Type 2 transactions are required to validate the signature. After signature validation the new transaction types can be *normalized* to the legacy format by ignoring the `accessList` field and, for Type 2, setting `gasPrice = effective_gas_price` (defined above, for the block that includes the transaction). After which they can be executed in the same way as legacy transactions.
 
 The `accessList` MUST have the same shape as in Ethereum, `[[{20 bytes}, [{32 bytes}...]]...]`, where `...` means “zero or more of the thing to the left”: an RLP list of zero or more entries, each an RLP list of exactly two elements, a 20-byte address string and an RLP list of zero or more 32-byte storage-key strings. A transaction whose access list does not have this shape is invalid.
 
@@ -102,14 +110,15 @@ This RSKIP MUST NOT activate before RSKIP-543. Type 1 and Type 2 transactions ar
 
 The additional gas cost of access list is set somewhat arbitrarily at 80 gas/byte. This is in the range of 60-120 gas/byte used in Ethereum. Since access lists have no effect on execution under this RSKIP, we expect this field to be empty in practice, and an empty list is free so that ordinary transactions pay nothing extra. However, to deter abuse or spam, the additional gas cost has to be meaningful.
 
+Rootstock has no base fee, so the block's minimum gas price takes its place in the Type 2 fee formula. This matches the value the `BASEFEE` opcode already returns under RSKIP-412, so a contract and the transaction it runs in see the same base fee. It also fits how Ethereum wallets set fees: they read the base fee and send `maxFeePerGas` as a multiple of it plus a tip. On Rootstock that tip is paid on top of the minimum gas price, up to `maxFeePerGas`.
+
 ## Backwards compatibility
 
 This change is a hard fork and requires a network upgrade. All full nodes must be upgraded.
 
 ## Implementation
 
-The implementation is in the RSKJ repository under the consensus rule `RSKIP546`, in [pull request 3558](https://github.com/rsksmart/rskj/pull/3558), which is not yet merged.
-
+The reference implementation is in the RSKJ repository under the consensus rule `RSKIP546`, in [this branch](https://github.com/rsksmart/rskj/tree/rskip545-security-review).
 ## Test cases
 
 The vectors below are taken from the RSKJ encoder test vectors. They use chain ID `33` (`0x21`) and placeholder signature values (`r = 0x11…11`, `s = 0x22…22`, y-parity `1`), so they pin the encodings and signing hashes but not signature recovery. All three share these fields: `nonce = 1`, `gasLimit = 21000` (`0x5208`), `to = 0x1234567890123456789012345678901234567890`, `value = 10^18` (`0x0de0b6b3a7640000`), and empty `data`.
@@ -152,7 +161,13 @@ Signed envelope:
 02f8722101843b9aca008477359400825208941234567890123456789012345678901234567890880de0b6b3a764000080c001a01111111111111111111111111111111111111111111111111111111111111111a02222222222222222222222222222222222222222222222222222222222222222
 ```
 
-Normalized legacy form: `nonce = 1`, `gasPrice = maxPriorityFeePerGas = 10^9`, `gasLimit = 21000`, `to`, `value` and `data` as above. `maxFeePerGas` is not charged. The empty access list adds no gas.
+Normalized legacy form: `nonce = 1`, `gasPrice = effective_gas_price`, `gasLimit = 21000`, `to`, `value` and `data` as above. The empty access list adds no gas. The effective gas price depends on the `minimumGasPrice` of the including block:
+
+| Block `minimumGasPrice` | `effective_gas_price` | Note |
+| --- | --- | --- |
+| `6 * 10^7` | `min(2 * 10^9, 10^9 + 6 * 10^7) = 1.06 * 10^9` | The full tip is paid |
+| `1.5 * 10^9` | `min(2 * 10^9, 10^9 + 1.5 * 10^9) = 2 * 10^9` | Capped by `maxFeePerGas` |
+| `2.5 * 10^9` | — | The block cannot include the transaction: `maxFeePerGas < minimumGasPrice` |
 
 ### Type 2 with a real signature
 
