@@ -254,13 +254,6 @@ As in Ethereum, this change breaks several invariants that applications and tool
 
 An implementation is in the RSKJ repository under the consensus rule `RSKIP545` in [this branch](https://github.com/rsksmart/rskj/tree/rskip545-security-review). For example, the delegation authority flag and storage initialization are part of [rskj#3723](https://github.com/rsksmart/rskj/pull/3723).
 
-The implementation currently differs from this specification in the following points, which need to be resolved before activation:
-
-- **Recognizing a delegation.** The implementation sets and keeps the delegation authority flag as specified, but recognizes a delegation from the account's code alone: when following a delegation, in step 4 of [Behavior](#behavior), and when checking the sender of a set-code transaction. This specification requires the flag as well.
-- **Delegation resolution cost.** The implementation does not charge `DELEGATION_RESOLUTION_COST`.
-- **Authorization refund.** The implementation applies the refund of step 6 of [Behavior](#behavior) only when `authority` has code, so an `authority` with no code but a nonzero nonce or balance receives no refund. This specification refunds any `authority` that is not empty.
-- **RSKIP-701.** The implementation does not yet include RSKIP-701 or require it for activation, so `SELFDESTRUCT` in a delegated account deletes the account, including its nonce.
-
 ## Test cases
 
 ### Authorization signing
