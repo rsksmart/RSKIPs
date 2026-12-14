@@ -164,18 +164,18 @@ In case a delegation indicator points to another delegation, creating a potentia
 
 ### SELFDESTRUCT in an account with a delegation indicator
 
-The terms *executing account*, *marked accounts* and *moving the balance* are those that RSKIP-701 defines.
+The terms *executing account* and *self-destruct set* are those that RSKIP-701 defines.
 
 From the activation of this RSKIP, the following rule takes precedence over RSKIP-701. It applies when `SELFDESTRUCT` executes and the code stored in the executing account is exactly a 23-byte delegation indicator `0xef0100 || address`.
 
 1. **Balance.** `SELFDESTRUCT` moves the balance of the executing account to the beneficiary. When the beneficiary is the executing account itself, its balance is unchanged.
 2. **Account.** `SELFDESTRUCT` does not change the nonce, the code or the storage of the executing account. Writes made earlier in the transaction stand.
-3. **Marking.** The executing account is not added to the marked accounts.
+3. **Self-destruct set.** The executing account is not added to the self-destruct set.
 4. **Execution and gas.** The frame ends successfully, as it does after `STOP`, and `SELFDESTRUCT` charges the same gas as in any other account.
 
 `SELFDESTRUCT` inside a static call causes an exceptional halt, as in any other account.
 
-The executing account is never marked, so it earns no refund of 24,000 gas. The RSKIP-131 check never treats it as deleted. The `suicide` trace is still emitted for this `SELFDESTRUCT`, and the account remains in the state after it.
+The executing account is never in the self-destruct set, so it earns no refund of 24,000 gas. The RSKIP-131 check never treats it as deleted. The `suicide` trace is still emitted for this `SELFDESTRUCT`, and the account remains in the state after it.
 
 `SELFDESTRUCT` in any other account follows RSKIP-701.
 
