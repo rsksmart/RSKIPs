@@ -7,6 +7,7 @@ purpose: Sca, Usa
 author: PDG (@patogallaiovlabs), SM (@smishraiov), SDL (@sergiodemianlerner)
 layer: Core
 complexity: 3
+requires: 701
 created: 2026-01-06
 ---
 
@@ -28,7 +29,7 @@ The specification is intended to mirror that of [EIP-7702](https://eips.ethereum
 
 EIP-7702 has several prerequisites that have not been implemented in Rootstock. Some of them are not strictly necessary for this RSKIP. For example, we do not necessarily require EIP-2929, EIP-2930, EIP-3607, or EIP-4844. However, we do require the implementation of [EIP-2718](https://eips.ethereum.org/EIPS/eip-2718) style typed transactions. While transaction versions have not been implemented in Rootstock - *Transaction Receipts* have already been modified to include a “type” field consistent with EIP-2718. We also require [EIP-3541](https://eips.ethereum.org/EIPS/eip-3541) to prevent deployments of contracts that contain deployed bytecode starting with `0xEF`. This is to avoid interference with EIP-7702’s “delegation indicator”. As initial drafts (corresponding to EIP-2718 and EIP-3541) we present the pull requests for [RSKIP-543](https://github.com/rsksmart/RSKIPs/pull/543) and [RSKIP-544](https://github.com/rsksmart/RSKIPs/pull/544). Another helpful proposal [RSKIP-546](https://github.com/rsksmart/RSKIPs/pull/546) introduces Ethereum's Type 1 and Type 2 transaction formats, which contain some fields that are referenced in this RSKIP (e.g. `access_list`, `max_fee_per_gas` and `max_priority_fee_per_gas`).
 
-This RSKIP also requires [RSKIP-701](https://github.com/rsksmart/RSKIPs/blob/master/IPs/RSKIP701.md), and it must not activate before RSKIP-701. An authorization binds to an address, not to code. Under RSKIP-701, the code at a delegate address that outlived its creating transaction can be removed but never replaced. EIP-7702 was written for Ethereum, where [EIP-6780](https://eips.ethereum.org/EIPS/eip-6780) keeps that code from being removed at all. The `SELFDESTRUCT` rule of this RSKIP is also written as an exception to RSKIP-701 and uses the definitions of RSKIP-701.
+This RSKIP also requires [RSKIP-701](https://github.com/rsksmart/RSKIPs/blob/master/IPs/RSKIP701.md) and must not activate before it. An authorization binds to an address, not to code. RSKIP-701 ensures that the code at a delegate address that outlived its creating transaction can be removed but never replaced.
 
 Todo: if the PRs for new RSKIPs are merged into main, then update the links. 
 
